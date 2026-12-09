@@ -2256,7 +2256,7 @@ function renderWallet(){
   const body = rows.length ? rows.map(({ w, bal }) => `<tr>
       <td style="white-space:nowrap;">${formatDate(w.date)}</td>
       <td>${w.type === 'IN' ? '<span class="badge-status badge-reimbursed">Money In</span>' : '<span class="badge-status badge-pending">Spent</span>'}</td>
-      <td style="max-width:260px;">${w.type === 'IN' ? (w.fundedBy === 'EMPLOYEE' ? `<b>Own money</b> (${esc(w.ownerName || 'employee')}) ${w.repaidAt ? `<span class="badge-status badge-reimbursed">Repaid ${formatDate(w.repaidAt)}</span>${w.repaidByName ? ` <span class="muted" style="font-size:11px;">by ${esc(w.repaidByName)}</span>` : ''}` : '<span class="badge-status badge-pending">Company owes</span>'}${!w.repaidAt && (isSuper() || w.ownerId === me.id) ? ` <button class="btn sm success" style="padding:2px 8px;" onclick="markWalletRepaid('${w.id}')">Mark repaid</button>` : ''}` : (w.fundedBy === 'OTHER' ? `From <b>${esc(w.source || '—')}</b> <span class="muted" style="font-size:11px;">(others)</span>` : 'From <b>Office</b>')) : `${w.costFund ? `<span class="tag">${esc(w.costFund)}</span> ` : ''}${esc(w.category)}<div style="font-size:12px;margin-top:2px;">${isOwnOut(w) ? `Paid by <b>${esc(w.ownerName || 'employee')}</b> (own money) ${w.repaidAt ? `<span class="badge-status badge-reimbursed">Repaid ${formatDate(w.repaidAt)}</span>${w.repaidByName ? ` <span class="muted" style="font-size:11px;">by ${esc(w.repaidByName)}</span>` : ''}` : '<span class="badge-status badge-pending">Company owes</span>'}${!w.repaidAt && (isSuper() || w.ownerId === me.id) ? ` <button class="btn sm success" style="padding:2px 8px;" onclick="markWalletRepaid('${w.id}')">Mark repaid</button>` : ''}` : 'Paid from <b>Office</b> (wallet)'}</div>`}<div>${esc(w.description || '')}</div>${w.notes ? `<div class="muted" style="font-size:11.5px;">${esc(w.notes)}</div>` : ''}${w.files.length ? `<div style="font-size:12px;margin-top:3px;">${w.files.filter(a => a.url).map(a => `<a href="${a.url}" target="_blank" rel="noopener">📎 ${esc((a.name || 'file').slice(0, 26))}</a>`).join(' ')}</div>` : ''}</td>
+      <td style="max-width:260px;">${w.type === 'IN' ? (w.fundedBy === 'EMPLOYEE' ? `<b>Own money</b> (${esc(w.ownerName || 'employee')}) ${w.repaidAt ? `<span class="badge-status badge-reimbursed">Repaid ${formatDate(w.repaidAt)}</span>${w.repaidByName ? ` <span class="muted" style="font-size:11px;">by ${esc(w.repaidByName)}</span>` : ''}` : '<span class="badge-status badge-pending">Company owes</span>'}${!w.repaidAt && (isSuper() || w.ownerId === me.id) ? ` <button class="btn sm success" style="padding:2px 8px;" onclick="markWalletRepaid('${w.id}')">Mark repaid</button>` : ''}` : (w.fundedBy === 'OTHER' ? `From <b>${esc(w.source || '—')}</b> <span class="muted" style="font-size:11px;">(others)</span>` : 'From <b>Office</b>')) : `${w.costFund ? `<span class="tag">${esc(w.costFund)}</span> ` : ''}${esc(w.category)}<div style="font-size:12px;margin-top:2px;">${isOwnOut(w) ? `Paid by <b>${esc(w.source || w.ownerName || 'employee')}</b> (own money) ${w.repaidAt ? `<span class="badge-status badge-reimbursed">Repaid ${formatDate(w.repaidAt)}</span>${w.repaidByName ? ` <span class="muted" style="font-size:11px;">by ${esc(w.repaidByName)}</span>` : ''}` : '<span class="badge-status badge-pending">Company owes</span>'}${!w.repaidAt && (isSuper() || w.ownerId === me.id) ? ` <button class="btn sm success" style="padding:2px 8px;" onclick="markWalletRepaid('${w.id}')">Mark repaid</button>` : ''}` : 'Paid from <b>Office</b> (wallet)'}</div>`}<div>${esc(w.description || '')}</div>${w.notes ? `<div class="muted" style="font-size:11.5px;">${esc(w.notes)}</div>` : ''}${w.files.length ? `<div style="font-size:12px;margin-top:3px;">${w.files.filter(a => a.url).map(a => `<a href="${a.url}" target="_blank" rel="noopener">📎 ${esc((a.name || 'file').slice(0, 26))}</a>`).join(' ')}</div>` : ''}</td>
       <td class="num green">${w.type === 'IN' ? formatBDT(w.amount) : ''}</td>
       <td class="num red">${w.type === 'OUT' ? formatBDT(w.amount) + (isOwnOut(w) ? '<div class="muted" style="font-size:10.5px;">own money</div>' : '') : ''}</td>
       <td class="num"><b>${formatBDT(bal)}</b></td>
@@ -2290,6 +2290,7 @@ let walletEdit = { id:null, type:'OUT', keep:[], add:[] };
 function openWalletModal(type, id){
   const w = id ? W().find(x => x.id === id) : null;
   walletEdit = { id: w ? w.id : null, type, keep: w ? w.files.map(a => ({ ...a })) : [], add: [] };
+  walletSplit = { on:false, who:'' };
   $('walletModalTitle').textContent = (w ? 'Edit ' : '') + (type === 'IN' ? 'Money Received' : 'Expense from Wallet');
   $('wal_in_fields').classList.toggle('hidden', type !== 'IN');
   $('wal_out_fields').classList.toggle('hidden', type !== 'OUT');
@@ -2344,7 +2345,21 @@ function updateWalletPreview(){
   if (walletEdit.type === 'OUT' && walletPaidFrom() === 'EMPLOYEE'){ box.innerHTML = amt ? `Paid with own money: wallet stays at <b>${formatBDT(bal)}</b>. The company will owe <b>${formatBDT(amt)}</b>.` : `<span class="muted">Own money: the wallet balance (${formatBDT(bal)}) does not change.</span>`; return; }
   if (!amt){ box.innerHTML = `<span class="muted">Balance in hand now: <b>${formatBDT(bal)}</b></span>`; return; }
   const after = round2(bal + (walletEdit.type === 'IN' ? amt : -amt));
-  box.innerHTML = `Balance: ${formatBDT(bal)} → <b class="${after < 0 ? 'red' : ''}">${formatBDT(after)}</b>` + (after < 0 ? `<div class="warn-box">Not enough money in the wallet. Short by <b>${formatBDT(-after)}</b>. Spend only ${formatBDT(Math.max(0, bal))} here and send the rest as a reimbursement request (own pocket).</div>` : '');
+  const short = walletEdit.type === 'OUT' && after < 0;
+  box.innerHTML = `Balance: ${formatBDT(bal)} → <b class="${after < 0 ? 'red' : ''}">${formatBDT(after)}</b>` + (short ? `<div class="warn-box">Not enough money in the wallet. Short by <b>${formatBDT(-after)}</b>. Spend only ${formatBDT(Math.max(0, bal))} from the wallet and the rest is paid by someone's own money?
+      <div style="margin-top:8px;">${walletSplit.on ? `<b>Yes</b> — wallet pays <b>${formatBDT(Math.max(0, bal))}</b>, the remaining <b>${formatBDT(round2(amt - Math.max(0, bal)))}</b> is paid by the person picked below (company owes them). <a href="#" onclick="walletSplit.on=false;updateWalletPreview();return false;">Cancel</a>` : `<button type="button" class="btn sm success" onclick="walletSplit.on=true;updateWalletPreview()">Yes, split it</button>`}</div></div>` : '');
+  renderWalletSplit(short && walletSplit.on);
+}
+let walletSplit = { on:false, who:'' };
+function renderWalletSplit(show){
+  const box = $('wal_split_box'); if (!box) return;
+  box.classList.toggle('hidden', !show);
+  if (!show) return;
+  const old = walletEdit.id ? W().find(x => x.id === walletEdit.id) : null;
+  const ownerName = old ? old.ownerName : ((walletPeople().find(p => p.id === walletOwnerId()) || {}).name || me.name);
+  const names = [...new Set([ownerName].concat(members.map(m => m.name)))].filter(Boolean);
+  if (!walletSplit.who || !names.includes(walletSplit.who)) walletSplit.who = ownerName;
+  box.innerHTML = `<label>Who paid the remaining with own money? <span style="color:var(--rose,#e5484d);">*</span></label><div class="chips">${names.map(n => `<button type="button" class="chip-btn ${n === walletSplit.who ? 'on' : ''}" onclick="walletSplit.who=${esc(JSON.stringify(n))};renderWalletSplit(true)">${esc(n)}</button>`).join('')}</div>`;
 }
 async function saveWallet(){
   const err = $('wal_error'); err.textContent = '';
@@ -2369,7 +2384,7 @@ async function saveWallet(){
   const owner = old ? old.ownerId : walletOwnerId();
   if (type === 'OUT' && fundedBy !== 'EMPLOYEE'){
     const bal = round2(walletBalance(owner) - (old ? wDelta(old) : 0));
-    if (amount > bal){ err.textContent = `Not enough in the wallet (balance ${formatBDT(bal)}). Short by ${formatBDT(round2(amount - bal))}. Send the extra as a reimbursement request.`; return; }
+    if (amount > bal && !(walletSplit.on && walletSplit.who)){ err.textContent = `Not enough in the wallet (balance ${formatBDT(bal)}). Short by ${formatBDT(round2(amount - bal))}. Press "Yes, split it" and pick who paid the rest.`; return; }
   }
   const btn = $('walletSaveBtn'); setBusy(btn, true, 'Saving…');
   try {
@@ -2380,8 +2395,19 @@ async function saveWallet(){
       chk(await sb.storage.from(BUCKET).upload(path, fl, { contentType: fl.type || 'application/octet-stream', upsert: false }));
       files.push({ path, name: fl.name, mime: fl.type || null });
     }
-    const row = { id, owner_id: owner, type, date, amount, source, category, cost_fund: costFund, description, notes, method, files, funded_by: fundedBy };
-    chk(old ? await sb.from('fin_wallet').update(row).eq('id', id) : await sb.from('fin_wallet').insert(row));
+    let row = { id, owner_id: owner, type, date, amount, source, category, cost_fund: costFund, description, notes, method, files, funded_by: fundedBy };
+    const balNow = type === 'OUT' && fundedBy !== 'EMPLOYEE' ? Math.max(0, round2(walletBalance(owner) - (old ? wDelta(old) : 0))) : Infinity;
+    if (type === 'OUT' && fundedBy !== 'EMPLOYEE' && amount > balNow && walletSplit.on && walletSplit.who){
+      const rest = round2(amount - balNow);
+      const tag = `Split: ${formatBDT(balNow)} from wallet + ${formatBDT(rest)} paid by ${walletSplit.who} (own money)`;
+      const n2 = (notes ? notes + '\n' : '') + tag;
+      const ownRow = { id: balNow > 0 ? uid() : id, owner_id: owner, type, date, amount: rest, source: walletSplit.who, category, cost_fund: costFund, description, notes: n2, method, files: balNow > 0 ? [] : files, funded_by: 'EMPLOYEE' };
+      if (balNow > 0){
+        row = { ...row, amount: balNow, notes: n2 };
+        chk(old ? await sb.from('fin_wallet').update(row).eq('id', id) : await sb.from('fin_wallet').insert(row));
+        chk(await sb.from('fin_wallet').insert(ownRow));
+      } else chk(old ? await sb.from('fin_wallet').update(ownRow).eq('id', id) : await sb.from('fin_wallet').insert(ownRow));
+    } else chk(old ? await sb.from('fin_wallet').update(row).eq('id', id) : await sb.from('fin_wallet').insert(row));
     const removed = old ? old.files.filter(a => !files.some(b => b.path === a.path)).map(a => a.path) : [];
     if (removed.length) sb.storage.from(BUCKET).remove(removed).catch(() => {});
     closeModal('walletModal'); toast(type === 'IN' ? 'Money added to the wallet.' : 'Wallet expense saved.');
@@ -2451,7 +2477,7 @@ function walletReportBody(r){
       : isImgFile(a) ? `<a href="${a.url}" target="_blank" rel="noopener"><img class="thumb" src="${a.url}" alt="${esc(a.name || 'photo')}"></a>`
       : `<a class="lnk" href="${a.url}" target="_blank" rel="noopener">${isPdfFile(a) ? '📄' : '📎'} ${esc(a.name || 'file')}</a>`).join(' ')}</div>` : '';
   const details = w => `${w.type === 'IN' ? (w.fundedBy === 'OTHER' ? 'From <b>' + esc(w.source || '—') + '</b>' : w.fundedBy === 'EMPLOYEE' ? 'Own money of <b>' + esc(w.ownerName || '—') + '</b>' : 'From <b>Office</b>')
-      : `${w.costFund ? `<a class="lnk" href="#${fid(w.costFund || 'Unassigned')}">${esc(w.costFund)}</a> · ` : ''}${esc(w.category)}${isOwnOut(w) ? ' · paid by <b>' + esc(w.ownerName || '—') + '</b> (own money)' : ''}`}
+      : `${w.costFund ? `<a class="lnk" href="#${fid(w.costFund || 'Unassigned')}">${esc(w.costFund)}</a> · ` : ''}${esc(w.category)}${isOwnOut(w) ? ' · paid by <b>' + esc(w.source || w.ownerName || '—') + '</b> (own money)' : ''}`}
       ${w.description ? `<div>${esc(w.description)}</div>` : ''}
       ${w.notes ? `<div class="mut" style="font-size:11px;white-space:pre-wrap;"><b>Note:</b> ${esc(w.notes)}</div>` : ''}
       <div class="mut" style="font-size:11px;">${esc(METHODS[w.method] || w.method || '')}${w.createdByName ? ' · entered by ' + esc(w.createdByName) : ''} ${owedTxt(w)}</div>

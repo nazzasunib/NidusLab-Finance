@@ -1,7 +1,7 @@
 // Public client config. The publishable key is safe in the browser:
 // every table is protected by Row Level Security (see supabase/schema.sql).
 window.NIDUS_CONFIG = {
-  supabaseUrl: 'https://mtavjysdnrqiarffiuhr.supabase.co',
-  supabaseKey: 'sb_publishable_eoZt_-_Exlg8q5tgDFdzmQ_4k-vdkFn',
+  supabaseUrl: 'https://nxrexdkymwnwenfckofp.supabase.co',
+  supabaseKey: 'sb_publishable_5DPZfQLIefAd68d5am3U8w_ChpaATLR',
   emailDomain: 'niduslab-finance.app',
 };

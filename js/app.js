@@ -1367,11 +1367,11 @@ async function afterLogin(){
     me = { id: prof.id, username: prof.username, name: prof.full_name || prof.username, role: prof.role, email: (user.user_metadata || {}).real_email || user.email, authEmail: user.email, avatarPath: prof.avatar_path || null, avatarUrl: null };
     if (prof.role === 'PENDING'){
       $('pending_name').textContent = me.name; showScreen('pending');
-      clearInterval(window._pendPoll); // check every 6 s; open the app as soon as an admin approves
+      clearInterval(window._pendPoll); // check every 20 s; open the app as soon as an admin approves
       window._pendPoll = setInterval(async () => {
         const { data: p2 } = await sb.from('fin_profiles').select('role').eq('id', prof.id).maybeSingle();
         if (p2 && p2.role !== 'PENDING'){ clearInterval(window._pendPoll); afterLogin(); }
-      }, 6000);
+      }, 20000);
       return;
     }
     clearInterval(window._pendPoll);
@@ -1450,22 +1450,37 @@ function buildData(emp, exp, pay, fund, cf){
 }
 const allExp = d => d.expenses.concat(d.requests || [], d.mine || []);
 let members = [];
+// Signed-URL cache: the same file keeps the same URL for days, so the browser
+// cache serves it instead of downloading it again on every refresh (egress).
+const SIGN_TTL = 7 * 24 * 3600, urlCache = new Map();
+async function signPaths(paths){
+  const now = Date.now(), need = [...new Set(paths.filter(Boolean))].filter(p => { const c = urlCache.get(p); return !c || c.exp < now + 3600e3; });
+  for (let i = 0; i < need.length; i += 200){
+    const { data: signed } = await sb.storage.from(BUCKET).createSignedUrls(need.slice(i, i + 200), SIGN_TTL);
+    (signed || []).forEach(x => { if (x.signedUrl) urlCache.set(x.path, { url:x.signedUrl, exp:now + SIGN_TTL * 1000 }); });
+  }
+  const m = new Map(); paths.forEach(p => { const c = urlCache.get(p); if (c) m.set(p, c.url); }); return m;
+}
 async function attachSignedUrls(list){
   const paths = list.filter(e => e.photoPath).map(e => e.photoPath);
   if (!paths.length) return;
-  const { data: signed, error } = await sb.storage.from(BUCKET).createSignedUrls(paths, 3600);
-  if (error || !signed) return;
-  const m = new Map(signed.map(s => [s.path, s.signedUrl]));
+  const m = await signPaths(paths);
   list.forEach(e => { if (e.photoPath && m.has(e.photoPath)) e.photo = m.get(e.photoPath); });
 }
 function isImageFile(e){
   return !!e.photo && (String(e.photoMime || '').startsWith('image/') || /\.(png|jpe?g|gif|webp|bmp|svg|avif)$/i.test(e.photoName || e.photoPath || ''));
 }
-async function reloadData(force){
-  const [emp, exp, pay, fund, cf, mem] = await Promise.all([fetchRows('fin_employees'), fetchRows('fin_expenses'), fetchRows('fin_expense_payments'), canWrite() ? fetchRows('fin_funds') : Promise.resolve([]), fetchRows('fin_cost_funds'), sb.from('fin_profiles').select('id,username,full_name,role').neq('role', 'PENDING')]);
+const tcache = {};
+async function reloadData(force, only){
+  const want = t => force || !only || !(t in tcache) || only.has(t);
+  const get = (t, fn) => want(t) ? fn().then(v => (tcache[t] = v)) : Promise.resolve(tcache[t]);
+  const [emp, exp, pay, fund, cf, mem, wal] = await Promise.all([
+    get('fin_employees', () => fetchRows('fin_employees')), get('fin_expenses', () => fetchRows('fin_expenses')), get('fin_expense_payments', () => fetchRows('fin_expense_payments')),
+    get('fin_funds', () => canWrite() ? fetchRows('fin_funds') : Promise.resolve([])), get('fin_cost_funds', () => fetchRows('fin_cost_funds')),
+    get('fin_profiles', () => sb.from('fin_profiles').select('id,username,full_name,role').neq('role', 'PENDING')), get('fin_wallet', () => fetchWallet())]);
   members = (mem.data || []).map(m => ({ id:m.id, name:m.full_name || m.username, role:m.role })).sort((a, b) => a.name.localeCompare(b.name));
   const nd = buildData(emp, exp, pay, fund, cf);
-  nd.wallet = await fetchWallet();
+  nd.wallet = wal;
   const s = snapshotOf(nd);
   if (!force && data && s.sig === snap.sig) return false;
   if (data && !force){ // keep already-resolved signed URLs / local previews for unchanged photos
@@ -1506,7 +1521,7 @@ function saveData(){
     console.error('Sync failed', err);
     setSync('error'); toast('Could not save: ' + (err.message || err) + ' — reloading from server.', 'err', 6000);
     try { await reloadData(true); animNext = false; render(); } catch (e2){ console.error(e2); }
-  }).finally(() => { pushing--; if (!pushing){ setSync('live'); if (rtPending){ rtPending = false; scheduleRefresh(); } } });
+  }).finally(() => { pushing--; if (!pushing){ setSync('live'); if (rtPending){ rtPending = false; scheduleRefresh(false); } } });
 }
 function chk(res){ if (res && res.error) throw res.error; return res; }
 function safeName(n){ return String(n || 'file').replace(/[^a-zA-Z0-9._-]+/g, '_').slice(-80); }
@@ -1582,17 +1597,22 @@ let rtChannel = null, rtTimer = null;
 function startRealtime(){
   if (rtChannel) return;
   rtChannel = sb.channel('fin-live');
-  ['fin_expenses','fin_expense_payments','fin_funds','fin_employees','fin_profiles','fin_cost_funds','fin_wallet'].forEach(t => rtChannel.on('postgres_changes', { event:'*', schema:'public', table:t }, () => scheduleRefresh()));
+  ['fin_expenses','fin_expense_payments','fin_funds','fin_employees','fin_profiles','fin_cost_funds','fin_wallet'].forEach(t => rtChannel.on('postgres_changes', { event:'*', schema:'public', table:t }, () => scheduleRefresh(t)));
   rtChannel.subscribe(st => { if (!pushing) setSync(st === 'SUBSCRIBED' ? 'live' : (st === 'CLOSED' || st === 'CHANNEL_ERROR' || st === 'TIMED_OUT') ? 'offline' : 'live'); });
   setInterval(() => { if (data){ attachSignedUrls(allExp(data)); attachPaymentUrls(allExp(data)); } }, 45 * 60 * 1000);
 }
 function stopRealtime(){ if (rtChannel){ sb.removeChannel(rtChannel); rtChannel = null; } }
-function scheduleRefresh(){
+const rtDirty = new Set();
+document.addEventListener('visibilitychange', () => { if (!document.hidden && rtDirty.size) scheduleRefresh(); });
+function scheduleRefresh(t){
+  if (t) rtDirty.add(t); else if (t !== false) ['fin_expenses','fin_expense_payments','fin_funds','fin_employees','fin_profiles','fin_cost_funds','fin_wallet'].forEach(x => rtDirty.add(x));
   clearTimeout(rtTimer);
+  if (document.hidden) return; // catch up once when the tab is visible again
   rtTimer = setTimeout(async () => {
     if (pushing){ rtPending = true; return; }
+    const only = new Set(rtDirty); rtDirty.clear();
     try {
-      const changedData = await reloadData(false);
+      const changedData = await reloadData(false, only);
       if (isAdmin()) await refreshPendingBadge(true);
       if (changedData){ animNext = false; render(); }
       else if (state.currentTab === 'users') loadUsersTab();
@@ -1687,10 +1707,7 @@ async function attachPaymentUrls(list){
   const atts = [];
   list.forEach(e => { (e.files || []).forEach(a => { if (a.path) atts.push(a); }); (e.payments || []).forEach(p => (p.attachments || []).forEach(a => { if (a.path) atts.push(a); })); });
   if (!atts.length) return;
-  const paths = [...new Set(atts.map(a => a.path))];
-  const { data: signed } = await sb.storage.from(BUCKET).createSignedUrls(paths, 3600);
-  if (!signed) return;
-  const m = new Map(signed.map(s => [s.path, s.signedUrl]));
+  const m = await signPaths(atts.map(a => a.path));
   atts.forEach(a => { a.url = m.get(a.path) || a.url || null; });
 }
 function payAttachLinks(p){
@@ -1710,8 +1727,7 @@ async function fetchWallet(){
   }
   const atts = []; out.forEach(w => w.files.forEach(a => atts.push(a)));
   if (atts.length){
-    const { data: signed } = await sb.storage.from(BUCKET).createSignedUrls([...new Set(atts.map(a => a.path))], 604800);
-    const m = new Map((signed || []).map(s => [s.path, s.signedUrl])); atts.forEach(a => { a.url = m.get(a.path) || null; });
+    const m = await signPaths(atts.map(a => a.path)); atts.forEach(a => { a.url = m.get(a.path) || null; });
   }
   return out;
 }
